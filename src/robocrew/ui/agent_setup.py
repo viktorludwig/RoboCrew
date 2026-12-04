@@ -23,6 +23,12 @@ from robocrew.robots.XLeRobot.tools import (
 
 CALIBRATION_TTYD_PORT = 8283
 VLA_FILE = os.path.join(os.path.expanduser("~"), ".cache", "robocrew", "tools", "vla_tools.json")
+TWO_WHEELS_ACTION_MAP_DOBBY = {
+    "forward": {9: -1.0, 10: 1.0},
+    "backward": {9: 1.0, 10: -1.0},
+    "turn_left": {9: 1.0, 10: 1.0},
+    "turn_right": {9: -1.0, 10: -1.0},
+}
 
 def _is_process_running(process) -> bool:
     return process is not None and process.poll() is None
@@ -63,7 +69,7 @@ def _get_missing_calibration_files() -> list[str]:
 
 @st.cache_resource
 def get_hardware():
-    return RobotCamera("/dev/camera_center"), ServoControler("/dev/arm_right", "/dev/arm_left")
+    return RobotCamera("/dev/camera_center"), ServoControler("/dev/arm_right", "/dev/arm_left", wheel_layout="two_wheel", action_map=TWO_WHEELS_ACTION_MAP_DOBBY)
 
 def init_agent():
     if st.session_state.recording_process:
