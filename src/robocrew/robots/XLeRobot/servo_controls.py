@@ -95,6 +95,7 @@ ARM_SERVO_MAPS = {
     "right": _load_arm_servo_map("right_arm.json"),
 }
 DEFAULT_ARM_POSITION_DIR = "~/.cache/robocrew/positions/"
+DEFAULT_LEROBOT_CALIBRATION_ROOT = "~/.cache/robocrew/calibrations/"
 DEFAULT_ARM_CALIBRATION_DIR = "~/.cache/robocrew/calibrations/robots/so_follower/"
 
 
@@ -113,7 +114,7 @@ def _default_calibration(ids: tuple[int, ...]) -> Dict[int, MotorCalibration]:
 
 def _run_lerobot_calibrate(port: str, calibration_id: str, output_path: Path) -> None:
     env = dict(os.environ)
-    env["HF_LEROBOT_CALIBRATION"] = str(Path(DEFAULT_ARM_CALIBRATION_DIR).expanduser())
+    env["HF_LEROBOT_CALIBRATION"] = str(Path(DEFAULT_LEROBOT_CALIBRATION_ROOT).expanduser())
     cmd = [
         sys.executable,
         "-m",
@@ -331,6 +332,29 @@ class ServoControler:
         for sid in ids:
             bus.write("Torque_Enable", sid, int(enabled))
 
+    def release_arm_bus_for_policy(self, arm_side: Literal["left", "right"]) -> None:
+        """Release the serial bus before a LeRobot policy client opens the same arm."""
+        if arm_side == "right" and hasattr(self, "wheel_bus"):
+            self._wheels_stop()
+            time.sleep(0.2)
+            self.wheel_bus.disconnect(False)
+        elif arm_side == "left" and hasattr(self, "head_bus"):
+            self.head_bus.disconnect(False)
+
+    def reconnect_arm_bus_after_policy(self, arm_side: Literal["left", "right"]) -> None:
+        """Reconnect RoboCrew's bus after a LeRobot policy client releases the arm."""
+        try:
+            if arm_side == "right" and hasattr(self, "wheel_bus"):
+                self.wheel_bus.connect()
+                self.apply_wheel_modes()
+                self.apply_arm_modes()
+            elif arm_side == "left" and hasattr(self, "head_bus"):
+                self.head_bus.connect()
+                self.apply_head_modes()
+                self.apply_arm_modes()
+        except Exception as exc:
+            print(f"Warning: failed to reconnect {arm_side} arm bus after policy: {exc}")
+
     def _set_torque(self, enabled: bool, target: Literal["all", "wheels", "arms", "head"] = "all") -> None:
         groups = {
             "wheels": ((getattr(self, "wheel_bus", None), self._wheel_ids),),
@@ -477,8 +501,14 @@ class ServoControler:
 
     def disconnect(self) -> None:
         if hasattr(self, 'wheel_bus'):
-            self._wheels_stop()
-            time.sleep(0.5)
-            self.wheel_bus.disconnect()
+            try:
+                self._wheels_stop()
+                time.sleep(0.5)
+                self.wheel_bus.disconnect()
+            except Exception as exc:
+                print(f"Warning: failed to disconnect wheel bus cleanly: {exc}")
         if hasattr(self, 'head_bus'):
-            self.head_bus.disconnect()
+            try:
+                self.head_bus.disconnect()
+            except Exception as exc:
+                print(f"Warning: failed to disconnect head bus cleanly: {exc}")

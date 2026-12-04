@@ -15,7 +15,7 @@ from lerobot.motors.feetech import FeetechMotorsBus
 from robocrew.robots.XLeRobot.groot_client import PolicyClient
 
 from robocrew.core.utils import stop_listening_during_tool_execution
-from robocrew.robots.XLeRobot.servo_controls import DEFAULT_ARM_CALIBRATION_DIR
+from robocrew.robots.XLeRobot.servo_controls import DEFAULT_LEROBOT_CALIBRATION_ROOT
 import time
 import threading
 
@@ -213,10 +213,10 @@ def create_vla_single_arm_manipulation(
 
     robot_config.type = "so101_follower"
 
-    robot_config.id="robot_arm"
+    robot_config.id = f"{arm_side}_arm" if arm_side else "robot_arm"
 
     # LeRobot expects a Path-like object here (it calls mkdir on this value).
-    robot_config.calibration_dir = Path(DEFAULT_ARM_CALIBRATION_DIR).expanduser()
+    robot_config.calibration_dir = Path(DEFAULT_LEROBOT_CALIBRATION_ROOT).expanduser()
     
 
     cfg = RobotClientConfig(
@@ -232,20 +232,22 @@ def create_vla_single_arm_manipulation(
     )
 
 
-    preloaded_client = None
-
     if load_on_startup:
         print(f" Loading Policy for {tool_name}...")
         # release main camera from agent
         main_camera_object.release()
+        if arm_side:
+            servo_controler.release_arm_bus_for_policy(arm_side)
         time.sleep(1) 
 
-        preloaded_client = RobotClient(cfg)
-        preloaded_client.robot.disconnect()
+        try:
 
-        # Warm up once at startup so server loads policy weights before first real execution.
-        warmup_client = RobotClient(cfg)
-        warmup_client.robot.disconnect()
+            # Warm up once at startup so server loads policy weights before first real execution.
+            warmup_client = RobotClient(cfg)
+            warmup_client.robot.disconnect()
+        finally:
+            if arm_side:
+                servo_controler.reconnect_arm_bus_after_policy(arm_side)
 
         #assign main camera back to agent
         time.sleep(0.5)
@@ -261,41 +263,29 @@ def create_vla_single_arm_manipulation(
         servo_controler.turn_head_to_vla_position()
         # release main camera from agent, so arm policy can use it
         main_camera_object.release()
+        if arm_side:
+            servo_controler.release_arm_bus_for_policy(arm_side)
         time.sleep(1)  # give some time to release camera
 
         client = None
         try:
 
-            if not load_on_startup:
-                client = RobotClient(cfg)
-            else:
-                client = preloaded_client
-                client.robot.connect()
+            client = RobotClient(cfg)
 
             # Use a fresh RobotClient per invocation so worker threads can be stopped cleanly.
-            client = RobotClient(cfg)
+            # client = RobotClient(cfg)
 
             if not client.start():
                 return "Failed to connect to robot server."
 
             threading.Thread(target=client.receive_actions, daemon=True).start()
-            threading.Timer(execution_time, _shutdown_robot_client, args=(client,)).start()
+            threading.Timer(execution_time, _request_robot_client_stop, args=(client,)).start()
             try:
                 client.control_loop(task=task_prompt)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"Warning: VLA control loop stopped with error: {exc}")
         
         finally:
-
-            #if client and client.robot.is_connected:
-            if not load_on_startup and client:
-                client.stop()
-            # Re-open main camera for agent use. 
-            time.sleep(1)
-            main_camera_object.reopen()
-            # set head back to precize mode
-            servo_controler.turn_head_to_vla_position(50)
-
             if client:
                 try:
                     client.stop()
@@ -303,6 +293,8 @@ def create_vla_single_arm_manipulation(
                     pass
             # Re-open main camera for agent use. 
             time.sleep(1)
+            if arm_side:
+                servo_controler.reconnect_arm_bus_after_policy(arm_side)
             main_camera_object.reopen()
             time.sleep(0.3)
             # set head back to precize mode
@@ -316,15 +308,6 @@ def create_vla_single_arm_manipulation(
     tool_name_to_override.description = tool_description
 
     return tool_name_to_override
-
-
-def _shutdown_robot_client(client: "RobotClient") -> None:
-    """Gracefully stop the control loop before disconnecting the robot.
-
-    Signals the running control loop to exit on its next iteration before
-    hardware disconnection, preventing race conditions.
-    """
-    client.stop()
 
 
 
@@ -524,10 +507,9 @@ def create_groot_single_arm_manipulation(
     return tool_name_to_override
 
 
-def _shutdown_robot_client(client: "RobotClient") -> None:
-    """Gracefully stop the control loop before disconnecting the robot.
+def _request_robot_client_stop(client: "RobotClient") -> None:
+    """Ask the control loop to exit without disconnecting hardware from this timer thread.
 
-    Signals the running control loop to exit on its next iteration before
-    hardware disconnection, preventing race conditions.
+    The tool's finally block calls client.stop() after control_loop returns.
     """
-    client.stop()
+    client.shutdown_event.set()
