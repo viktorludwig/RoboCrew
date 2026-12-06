@@ -15,7 +15,7 @@ from lerobot.motors.feetech import FeetechMotorsBus
 from robocrew.robots.XLeRobot.groot_client import PolicyClient
 
 from robocrew.core.utils import stop_listening_during_tool_execution
-from robocrew.robots.XLeRobot.servo_controls import DEFAULT_LEROBOT_CALIBRATION_ROOT
+from robocrew.robots.XLeRobot.servo_controls import DEFAULT_ARM_CALIBRATION_DIR
 from robocrew.robots.XLeRobot.lerobot_patch import apply_silent_calibration_patch
 import time
 import threading
@@ -220,7 +220,7 @@ def create_vla_single_arm_manipulation(
     robot_config.id = f"{arm_side}_arm" if arm_side else "robot_arm"
 
     # LeRobot expects a Path-like object here (it calls mkdir on this value).
-    robot_config.calibration_dir = Path(DEFAULT_LEROBOT_CALIBRATION_ROOT).expanduser()
+    robot_config.calibration_dir = Path(DEFAULT_ARM_CALIBRATION_DIR).expanduser()
     
 
     cfg = RobotClientConfig(
